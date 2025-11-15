@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>미국 지수 추적기 - S&P 500 & NASDAQ 100</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .animate-spin {
+      animation: spin 1s linear infinite;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // Lucide 아이콘 대체 (간단한 SVG 아이콘)
+    const TrendingUp = ({ size = 20 }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+        <polyline points="17 6 23 6 23 12"></polyline>
+      </svg>
+    );
+
+    const TrendingDown = ({ size = 20 }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <polyline points="23 18 13.5 8.5 8.5 13.5 1 6"></polyline>
+        <polyline points="17 18 23 18 23 12"></polyline>
+      </svg>
+    );
+
+    const RefreshCw = ({ size = 20, className = '' }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className}>
+        <polyline points="23 4 23 10 17 10"></polyline>
+        <polyline points="1 20 1 14 7 14"></polyline>
+        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+      </svg>
+    );
+
+    function IndexTracker() {
+      const [sp500Data, setSp500Data] = useState(null);
+      const [nasdaq100Data, setNasdaq100Data] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [error, setError] = useState(null);
+      const [lastUpdate, setLastUpdate] = useState(null);
+
+      // 52주 최고가 데이터
+      const [weekHighs, setWeekHighs] = useState({
+        sp500: { value: 0 },
+        nasdaq100: { value: 0 }
+      });
+
+      const fetchIndexData = async () => {
+        setLoading(true);
+        setError(null);
+        
+        try {
+          // CORS 프록시를 통해 Yahoo Finance API 호출
+          const corsProxy = 'https://api.allorigins.win/raw?url=';
+          
+          const sp500Url = encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/^GSPC?interval=1d&range=1d');
+          const nasdaq100Url = encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/^NDX?interval=1d&range=1d');
+          
+          const sp500Response = await fetch(corsProxy + sp500Url);
+          const nasdaq100Response = await fetch(corsProxy + nasdaq100Url);
+
+          if (!sp500Response.ok || !nasdaq100Response.ok) {
+            throw new Error('데이터를 가져오는데 실패했습니다');
+          }
+
+          const sp500Json = await sp500Response.json();
+          const nasdaq100Json = await nasdaq100Response.json();
+
+          const sp500Price = sp500Json.chart.result[0].meta.regularMarketPrice;
+          const nasdaq100Price = nasdaq100Json.chart.result[0].meta.regularMarketPrice;
+          
+          // 52주 최고가 데이터
+          const sp500FiftyTwoWeekHigh = sp500Json.chart.result[0].meta.fiftyTwoWeekHigh;
+          const nasdaq100FiftyTwoWeekHigh = nasdaq100Json.chart.result[0].meta.fiftyTwoWeekHigh;
+
+          const sp500Change = sp500Json.chart.result[0].meta.regularMarketPrice - 
+                              sp500Json.chart.result[0].meta.previousClose;
+          const nasdaq100Change = nasdaq100Json.chart.result[0].meta.regularMarketPrice - 
+                                  nasdaq100Json.chart.result[0].meta.previousClose;
+
+          setSp500Data({
+            current: sp500Price,
+            change: sp500Change,
+            changePercent: (sp500Change / sp500Json.chart.result[0].meta.previousClose) * 100
+          });
+
+          setNasdaq100Data({
+            current: nasdaq100Price,
+            change: nasdaq100Change,
+            changePercent: (nasdaq100Change / nasdaq100Json.chart.result[0].meta.previousClose) * 100
+          });
+
+          // 52주 최고가 업데이트
+          setWeekHighs({
+            sp500: { value: sp500FiftyTwoWeekHigh },
+            nasdaq100: { value: nasdaq100FiftyTwoWeekHigh }
+          });
+
+          setLastUpdate(new Date());
+          setLoading(false);
+        } catch (err) {
+          setError(err.message);
+          setLoading(false);
+        }
+      };
+
+      useEffect(() => {
+        fetchIndexData();
+        const interval = setInterval(fetchIndexData, 60000); // 1분마다 업데이트
+        return () => clearInterval(interval);
+      }, []);
+
+      const calculateFrom52WeekHigh = (current, weekHigh) => {
+        const diff = ((current - weekHigh) / weekHigh) * 100;
+        return diff;
+      };
+
+      const IndexCard = ({ title, data, weekHigh, symbol }) => {
+        if (!data) return null;
+
+        const weekHighDiff = calculateFrom52WeekHigh(data.current, weekHigh.value);
+        const isNear52WeekHigh = Math.abs(weekHighDiff) < 2;
+
+        return (
+          <div className="bg-white rounded-lg shadow-lg p-6 mb-4">
+            <div className="flex justify-between items-start mb-4">
+              <h2 className="text-2xl font-bold text-gray-800">{title}</h2>
+              <span className="text-sm text-gray-500">{symbol}</span>
+            </div>
+
+            {/* 현재 가격 */}
+            <div className="mb-6">
+              <div className="text-4xl font-bold text-gray-900 mb-2">
+                {data.current.toFixed(2)}
+              </div>
+              <div className={`flex items-center gap-2 ${data.change >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                {data.change >= 0 ? <TrendingUp size={20} /> : <TrendingDown size={20} />}
+                <span className="text-lg font-semibold">
+                  {data.change >= 0 ? '+' : ''}{data.change.toFixed(2)} 
+                  ({data.changePercent >= 0 ? '+' : ''}{data.changePercent.toFixed(2)}%)
+                </span>
+              </div>
+            </div>
+
+            {/* 52주 최고 정보 */}
+            <div className="border-t pt-4">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-sm text-gray-600">52주 최고</span>
+                <span className="text-sm font-semibold text-gray-900">
+                  {weekHigh.value.toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-gray-600">52주 최고 대비</span>
+                <span className={`text-sm font-bold ${
+                  weekHighDiff >= 0 ? 'text-green-600' : 'text-red-600'
+                }`}>
+                  {weekHighDiff >= 0 ? '+' : ''}{weekHighDiff.toFixed(2)}%
+                </span>
+              </div>
+
+              {isNear52WeekHigh && weekHighDiff < 0 && (
+                <div className="mt-3 bg-yellow-50 border border-yellow-200 rounded p-2">
+                  <span className="text-xs text-yellow-800">⚠️ 52주 최고가 근접 중</span>
+                </div>
+              )}
+
+              {weekHighDiff >= 0 && (
+                <div className="mt-3 bg-green-50 border border-green-200 rounded p-2">
+                  <span className="text-xs text-green-800">🎉 52주 신고가 갱신!</span>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      };
+
+      return (
+        <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6">
+          <div className="max-w-4xl mx-auto">
+            {/* 헤더 */}
+            <div className="text-center mb-8">
+              <h1 className="text-4xl font-bold text-gray-800 mb-2">
+                📊 미국 지수 추적기
+              </h1>
+              <p className="text-gray-600">실시간 S&P 500 & 나스닥 100 모니터링</p>
+              {lastUpdate && (
+                <p className="text-sm text-gray-500 mt-2">
+                  마지막 업데이트: {lastUpdate.toLocaleTimeString('ko-KR')}
+                </p>
+              )}
+            </div>
+
+            {/* 새로고침 버튼 */}
+            <div className="flex justify-center mb-6">
+              <button
+                onClick={fetchIndexData}
+                disabled={loading}
+                className="flex items-center gap-2 bg-indigo-600 text-white px-6 py-3 rounded-lg hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+              >
+                <RefreshCw size={20} className={loading ? 'animate-spin' : ''} />
+                새로고침
+              </button>
+            </div>
+
+            {/* 에러 메시지 */}
+            {error && (
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
+                <p className="text-red-800">⚠️ {error}</p>
+                <p className="text-sm text-red-600 mt-2">
+                  네트워크 연결을 확인하거나 잠시 후 다시 시도해주세요.
+                </p>
+              </div>
+            )}
+
+            {/* 로딩 상태 */}
+            {loading && !sp500Data && (
+              <div className="text-center py-12">
+                <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
+                <p className="mt-4 text-gray-600">데이터를 불러오는 중...</p>
+              </div>
+            )}
+
+            {/* 지수 카드들 */}
+            {!loading && sp500Data && nasdaq100Data && (
+              <div className="grid gap-6">
+                <IndexCard
+                  title="S&P 500"
+                  symbol="^GSPC"
+                  data={sp500Data}
+                  weekHigh={weekHighs.sp500}
+                />
+                <IndexCard
+                  title="NASDAQ 100"
+                  symbol="^NDX"
+                  data={nasdaq100Data}
+                  weekHigh={weekHighs.nasdaq100}
+                />
+              </div>
+            )}
+
+            {/* 안내 메시지 */}
+            <div className="mt-8 bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <p className="text-sm text-blue-800">
+                💡 <strong>사용 팁:</strong> 이 앱은 1분마다 자동으로 데이터를 업데이트합니다. 
+                52주 최고가는 Yahoo Finance API에서 자동으로 가져옵니다.
+              </p>
+              <p className="text-sm text-blue-700 mt-2">
+                🚀 <strong>실시간 데이터:</strong> Yahoo Finance API를 통해 실시간 S&P 500과 나스닥 100 지수를 가져옵니다.
+                HTML 파일을 더블클릭해서 바로 사용할 수 있습니다!
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // React 앱 렌더링
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<IndexTracker />);
+  </script>
+</body>
+</html>
